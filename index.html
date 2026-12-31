@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0a0a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="Câmera com carimbo de tempo, GPS e endereço. Estilo Timemark para uso diário." />
+  <title>TimeStamp Cam</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⏱️</text></svg>" />
+  <style>
+    :root {
+      --bg: #0a0a0a;
+      --surface: #141414;
+      --surface2: #1f1f1f;
+      --text: #f5f5f5;
+      --muted: #a3a3a3;
+      --accent: #22d3ee;
+      --danger: #ef4444;
+      --success: #4ade80;
+      --stamp-bg: rgba(0,0,0,0.72);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #view-camera {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column;
+      background: #000;
+    }
+    #view-camera.hidden { display: none; }
+    .camera-wrap {
+      flex: 1; position: relative; overflow: hidden; background: #000;
+    }
+    #camVideo {
+      width: 100%; height: 100%; object-fit: cover;
+    }
+    .live-stamp {
+      position: absolute; left: 12px; bottom: 12px; right: 12px;
+      background: var(--stamp-bg); border-radius: 10px; padding: 10px 12px;
+      font-size: 0.82rem; line-height: 1.35; pointer-events: none;
+      backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,0.08);
+    }
+    .live-stamp .time {
+      font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums;
+      color: var(--accent); letter-spacing: -0.02em;
+    }
+    .live-stamp .date { color: #e5e5e5; margin-top: 2px; }
+    .live-stamp .loc { color: #d4d4d4; margin-top: 4px; font-size: 0.78rem; }
+    .live-stamp .addr { color: #a3a3a3; font-size: 0.72rem; margin-top: 2px; }
+    .cam-top {
+      position: absolute; top: 0; left: 0; right: 0;
+      padding: 12px 14px; padding-top: calc(12px + env(safe-area-inset-top));
+      display: flex; justify-content: space-between; align-items: center;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.55), transparent); z-index: 5;
+    }
+    .cam-top button {
+      background: rgba(0,0,0,0.45); border: none; color: white;
+      width: 42px; height: 42px; border-radius: 50%; font-size: 1.15rem;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .cam-top .title {
+      font-weight: 600; font-size: 0.95rem; text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+    }
+    .cam-bottom {
+      padding: 16px 20px; padding-bottom: calc(16px + env(safe-area-inset-bottom));
+      background: #0a0a0a; display: flex; align-items: center; justify-content: space-around; gap: 12px;
+    }
+    .mode-switch {
+      display: flex; background: var(--surface2); border-radius: 999px; padding: 3px;
+      font-size: 0.8rem; font-weight: 600;
+    }
+    .mode-switch button {
+      border: none; background: transparent; color: var(--muted);
+      padding: 8px 16px; border-radius: 999px; cursor: pointer;
+    }
+    .mode-switch button.active { background: var(--accent); color: #000; }
+    .btn-shutter {
+      width: 74px; height: 74px; border-radius: 50%; border: 4px solid var(--accent);
+      background: white; cursor: pointer; position: relative; flex-shrink: 0;
+    }
+    .btn-shutter.recording {
+      background: var(--danger); border-color: var(--danger);
+      animation: pulse 1.1s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(0.94); }
+    }
+    .btn-side {
+      width: 48px; height: 48px; border-radius: 50%; border: none;
+      background: var(--surface2); color: white; font-size: 1.25rem;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .rec-timer {
+      position: absolute; top: 70px; left: 50%; transform: translateX(-50%);
+      background: var(--danger); color: white; padding: 4px 14px; border-radius: 999px;
+      font-weight: 700; font-size: 0.9rem; display: none; align-items: center; gap: 6px; z-index: 6;
+    }
+    .rec-timer.show { display: flex; }
+    .rec-dot {
+      width: 8px; height: 8px; background: white; border-radius: 50%;
+      animation: blink 1s infinite;
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.25; }
+    }
+    .quick-note {
+      position: absolute; top: 70px; left: 12px; right: 12px; z-index: 5; display: none;
+    }
+    .quick-note.show { display: block; }
+    .quick-note input {
+      width: 100%; background: rgba(0,0,0,0.7); border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 10px; padding: 10px 12px; color: white; font-size: 0.9rem; outline: none;
+    }
+    #view-gallery {
+      position: fixed; inset: 0; background: var(--bg);
+      display: none; flex-direction: column; overflow: hidden;
+    }
+    #view-gallery.active { display: flex; }
+    .gal-header {
+      padding: 14px 16px; padding-top: calc(14px + env(safe-area-inset-top));
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid #222;
+    }
+    .gal-header h1 { font-size: 1.2rem; font-weight: 700; }
+    .gal-header button {
+      background: var(--surface2); border: none; color: white;
+      padding: 8px 14px; border-radius: 10px; font-size: 0.85rem; cursor: pointer;
+    }
+    .gal-list {
+      flex: 1; overflow-y: auto; padding: 12px;
+      padding-bottom: calc(80px + env(safe-area-inset-bottom));
+    }
+    .empty-gal {
+      text-align: center; color: var(--muted); padding: 60px 20px; font-size: 0.95rem;
+    }
+    .card {
+      background: var(--surface); border-radius: 14px; overflow: hidden;
+      margin-bottom: 12px; border: 1px solid #222;
+    }
+    .card-media {
+      width: 100%; max-height: 240px; object-fit: cover; display: block; background: #111;
+    }
+    .card-body { padding: 12px 14px; }
+    .card-time { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .card-date { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+    .card-note { margin-top: 6px; font-size: 0.9rem; }
+    .card-loc { margin-top: 6px; font-size: 0.78rem; color: var(--muted); }
+    .card-loc a { color: var(--accent); text-decoration: none; margin-left: 6px; }
+    .card-actions { display: flex; gap: 8px; margin-top: 10px; }
+    .card-actions button {
+      flex: 1; padding: 9px; border-radius: 10px; border: 1px solid #333;
+      background: var(--surface2); color: var(--text); font-size: 0.8rem; cursor: pointer;
+    }
+    .card-actions button.danger { color: var(--danger); border-color: #4a1c1c; }
+    .gal-fab {
+      position: fixed; bottom: calc(20px + env(safe-area-inset-bottom)); right: 20px;
+      width: 60px; height: 60px; border-radius: 50%; background: var(--accent);
+      color: #000; border: none; font-size: 1.6rem; cursor: pointer;
+      box-shadow: 0 8px 24px rgba(34,211,238,0.35); z-index: 10;
+    }
+    .toast {
+      position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%) translateY(40px);
+      background: var(--success); color: #000; padding: 10px 20px; border-radius: 999px;
+      font-weight: 600; font-size: 0.88rem; opacity: 0; transition: all 0.25s;
+      z-index: 100; pointer-events: none; white-space: nowrap;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .settings-panel {
+      position: absolute; top: 60px; right: 12px;
+      background: rgba(20,20,20,0.95); border: 1px solid #333;
+      border-radius: 12px; padding: 12px; z-index: 20; display: none; min-width: 180px;
+    }
+    .settings-panel.show { display: block; }
+    .settings-panel label {
+      display: flex; align-items: center; gap: 8px; font-size: 0.85rem;
+      margin-bottom: 10px; cursor: pointer;
+    }
+    .settings-panel label:last-child { margin-bottom: 0; }
+  </style>
+</head>
+<body>
+  <div id="view-camera">
+    <div class="camera-wrap">
+      <video id="camVideo" autoplay playsinline muted></video>
+      <div class="cam-top">
+        <button onclick="showGallery()" title="Histórico">📁</button>
+        <div class="title">TimeStamp Cam</div>
+        <button onclick="toggleSettings()" title="Opções">⚙️</button>
+      </div>
+      <div class="settings-panel" id="settingsPanel">
+        <label><input type="checkbox" id="optTime" checked> Hora e data</label>
+        <label><input type="checkbox" id="optGps" checked> Coordenadas GPS</label>
+        <label><input type="checkbox" id="optAddr" checked> Endereço</label>
+        <label><input type="checkbox" id="optNote" checked> Nota no carimbo</label>
+      </div>
+      <div class="quick-note" id="quickNote">
+        <input type="text" id="noteInput" placeholder="Nota rápida (opcional)..." maxlength="120" />
+      </div>
+      <div class="rec-timer" id="recTimer">
+        <span class="rec-dot"></span>
+        <span id="recTime">00:00</span>
+      </div>
+      <div class="live-stamp" id="liveStamp">
+        <div class="time" id="stampTime">--:--:--</div>
+        <div class="date" id="stampDate">--</div>
+        <div class="loc" id="stampLoc">📍 Obtendo localização...</div>
+        <div class="addr" id="stampAddr"></div>
+      </div>
+    </div>
+    <div class="cam-bottom">
+      <div class="mode-switch">
+        <button id="modePhoto" class="active" onclick="setMode('photo')">Foto</button>
+        <button id="modeVideo" onclick="setMode('video')">Vídeo</button>
+      </div>
+      <button class="btn-shutter" id="btnShutter" onclick="shutter()"></button>
+      <button class="btn-side" onclick="switchCam()" title="Trocar câmera">🔄</button>
+    </div>
+  </div>
+
+  <div id="view-gallery">
+    <div class="gal-header">
+      <h1>Registros</h1>
+      <div style="display:flex;gap:8px">
+        <button onclick="exportAll()">📤 Exportar</button>
+        <button onclick="clearAll()" style="color:#ef4444">Limpar</button>
+      </div>
+    </div>
+    <div class="gal-list" id="galList"></div>
+    <button class="gal-fab" onclick="showCamera()" title="Câmera">📷</button>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const STORAGE_KEY = "tsc_entries_v4";
+    const DB_NAME = "TimeStampCamDB";
+    const DB_STORE = "media";
+
+    let stream = null;
+    let facing = "environment";
+    let mode = "photo";
+    let isRecording = false;
+    let mediaRecorder = null;
+    let chunks = [];
+    let recStart = 0;
+    let recInterval = null;
+    let entries = [];
+    let db = null;
+    let currentLoc = null;
+    let locWatchId = null;
+
+    function openDB() {
+      return new Promise((res, rej) => {
+        const r = indexedDB.open(DB_NAME, 1);
+        r.onupgradeneeded = e => {
+          const d = e.target.result;
+          if (!d.objectStoreNames.contains(DB_STORE)) d.createObjectStore(DB_STORE, { keyPath: "id" });
+        };
+        r.onsuccess = e => { db = e.target.result; res(db); };
+        r.onerror = () => rej(r.error);
+      });
+    }
+
+    function saveBlob(id, blob) {
+      return new Promise((res, rej) => {
+        const tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).put({ id, blob });
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    }
+
+    function getBlob(id) {
+      return new Promise((res, rej) => {
+        const tx = db.transaction(DB_STORE, "readonly");
+        const req = tx.objectStore(DB_STORE).get(id);
+        req.onsuccess = () => res(req.result?.blob || null);
+        req.onerror = () => rej(req.error);
+      });
+    }
+
+    function delBlob(id) {
+      return new Promise((res, rej) => {
+        const tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).delete(id);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    }
+
+    function tick() {
+      const now = new Date();
+      document.getElementById("stampTime").textContent = now.toLocaleTimeString("pt-BR", {
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+      });
+      document.getElementById("stampDate").textContent = now.toLocaleDateString("pt-BR", {
+        weekday: "short", day: "2-digit", month: "short", year: "numeric"
+      });
+    }
+    setInterval(tick, 200);
+    tick();
+
+    function startLocation() {
+      if (!navigator.geolocation) {
+        document.getElementById("stampLoc").textContent = "📍 GPS indisponível";
+        return;
+      }
+      locWatchId = navigator.geolocation.watchPosition(
+        async (pos) => {
+          currentLoc = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: Math.round(pos.coords.accuracy),
+            altitude: pos.coords.altitude,
+            address: currentLoc?.address || null
+          };
+          document.getElementById("stampLoc").textContent =
+            `📍 ${currentLoc.lat.toFixed(5)}, ${currentLoc.lng.toFixed(5)} (±${currentLoc.accuracy}m)`;
+          if (!currentLoc.address) fetchAddress(currentLoc.lat, currentLoc.lng);
+        },
+        () => {
+          document.getElementById("stampLoc").textContent = "📍 Localização indisponível";
+          currentLoc = null;
+        },
+        { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+      );
+    }
+
+    async function fetchAddress(lat, lng) {
+      try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
+        const res = await fetch(url, { headers: { "Accept-Language": "pt-BR,pt" } });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.display_name) {
+          const short = data.display_name.split(",").slice(0, 4).join(", ");
+          if (currentLoc) currentLoc.address = short;
+          document.getElementById("stampAddr").textContent = short;
+        }
+      } catch (e) {}
+    }
+
+    async function startCamera() {
+      stopCamera();
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: mode === "video"
+        });
+        document.getElementById("camVideo").srcObject = stream;
+      } catch (e) {
+        showToast("Erro ao abrir câmera");
+        console.error(e);
+      }
+    }
+
+    function stopCamera() {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+    }
+
+    async function switchCam() {
+      facing = facing === "environment" ? "user" : "environment";
+      await startCamera();
+    }
+
+    function setMode(m) {
+      if (isRecording) return;
+      mode = m;
+      document.getElementById("modePhoto").classList.toggle("active", m === "photo");
+      document.getElementById("modeVideo").classList.toggle("active", m === "video");
+      startCamera();
+    }
+
+    function toggleSettings() {
+      document.getElementById("settingsPanel").classList.toggle("show");
+    }
+
+    function shutter() {
+      if (mode === "photo") takePhoto();
+      else if (isRecording) stopRec();
+      else startRec();
+    }
+
+    function takePhoto() {
+      const video = document.getElementById("camVideo");
+      if (!video.videoWidth) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0);
+      drawStamp(ctx, canvas.width, canvas.height);
+      canvas.toBlob(async (blob) => {
+        await saveEntry(blob, "image");
+        showToast("Foto salva ✓");
+      }, "image/jpeg", 0.92);
+    }
+
+    function drawStamp(ctx, w, h) {
+      const optTime = document.getElementById("optTime").checked;
+      const optGps = document.getElementById("optGps").checked;
+      const optAddr = document.getElementById("optAddr").checked;
+      const optNote = document.getElementById("optNote").checked;
+      const note = document.getElementById("noteInput").value.trim();
+      const now = new Date();
+      const lines = [];
+      if (optTime) {
+        lines.push(now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }));
+        lines.push(now.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short", year: "numeric" }));
+      }
+      if (optGps && currentLoc) {
+        lines.push(`📍 ${currentLoc.lat.toFixed(5)}, ${currentLoc.lng.toFixed(5)} (±${currentLoc.accuracy}m)`);
+      }
+      if (optAddr && currentLoc?.address) lines.push(currentLoc.address);
+      if (optNote && note) lines.push(note);
+      if (lines.length === 0) return;
+
+      const pad = 14;
+      const lineH = Math.max(22, Math.round(h * 0.028));
+      const fontSize = Math.max(16, Math.round(h * 0.025));
+      const boxH = lines.length * lineH + pad * 2;
+      const boxY = h - boxH - 16;
+      ctx.fillStyle = "rgba(0,0,0,0.72)";
+      ctx.fillRect(12, boxY, w - 24, boxH);
+      ctx.textBaseline = "top";
+      lines.forEach((line, i) => {
+        if (i === 0 && optTime) {
+          ctx.fillStyle = "#22d3ee";
+          ctx.font = `bold ${fontSize + 4}px system-ui, sans-serif`;
+        } else {
+          ctx.fillStyle = "#f5f5f5";
+          ctx.font = `${fontSize}px system-ui, sans-serif`;
+        }
+        ctx.fillText(line, 12 + pad, boxY + pad + i * lineH);
+      });
+    }
+
+    function startRec() {
+      if (!stream) return;
+      chunks = [];
+      try {
+        mediaRecorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp9,opus" });
+      } catch {
+        try { mediaRecorder = new MediaRecorder(stream, { mimeType: "video/webm" }); }
+        catch { mediaRecorder = new MediaRecorder(stream); }
+      }
+      mediaRecorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+      mediaRecorder.onstop = async () => {
+        const blob = new Blob(chunks, { type: "video/webm" });
+        await saveEntry(blob, "video");
+        showToast("Vídeo salvo ✓");
+      };
+      mediaRecorder.start(200);
+      isRecording = true;
+      document.getElementById("btnShutter").classList.add("recording");
+      document.getElementById("recTimer").classList.add("show");
+      recStart = Date.now();
+      recInterval = setInterval(() => {
+        const s = Math.floor((Date.now() - recStart) / 1000);
+        document.getElementById("recTime").textContent =
+          `${String(Math.floor(s/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`;
+      }, 250);
+    }
+
+    function stopRec() {
+      if (!mediaRecorder || !isRecording) return;
+      mediaRecorder.stop();
+      isRecording = false;
+      clearInterval(recInterval);
+      document.getElementById("btnShutter").classList.remove("recording");
+      document.getElementById("recTimer").classList.remove("show");
+    }
+
+    async function saveEntry(blob, type) {
+      const now = new Date();
+      const id = now.getTime() + "-" + Math.random().toString(36).slice(2, 7);
+      const note = document.getElementById("noteInput").value.trim() || null;
+      const entry = {
+        id, timestamp: now.getTime(), iso: now.toISOString(), type, note,
+        location: currentLoc ? {
+          lat: currentLoc.lat, lng: currentLoc.lng,
+          accuracy: currentLoc.accuracy, address: currentLoc.address || null
+        } : null
+      };
+      try {
+        await saveBlob(id, blob);
+        entries.unshift(entry);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+        document.getElementById("noteInput").value = "";
+      } catch (e) {
+        showToast("Erro ao salvar");
+        console.error(e);
+      }
+    }
+
+    function showGallery() {
+      stopCamera();
+      if (isRecording) stopRec();
+      document.getElementById("view-camera").classList.add("hidden");
+      document.getElementById("view-gallery").classList.add("active");
+      renderGallery();
+    }
+
+    function showCamera() {
+      document.getElementById("view-gallery").classList.remove("active");
+      document.getElementById("view-camera").classList.remove("hidden");
+      startCamera();
+    }
+
+    async function renderGallery() {
+      const list = document.getElementById("galList");
+      if (entries.length === 0) {
+        list.innerHTML = `<div class="empty-gal">Nenhum registro ainda.<br>Volte à câmera e capture.</div>`;
+        return;
+      }
+      let html = "";
+      for (const e of entries) {
+        const d = new Date(e.timestamp);
+        const time = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+        const date = d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+        html += `
+          <div class="card" data-id="${e.id}">
+            <div id="media-${e.id}" style="background:#111;min-height:120px;display:flex;align-items:center;justify-content:center;color:#666;font-size:0.85rem">Carregando...</div>
+            <div class="card-body">
+              <div class="card-time">${time}</div>
+              <div class="card-date">${date}</div>
+              ${e.note ? `<div class="card-note">${esc(e.note)}</div>` : ""}
+              ${e.location ? `
+                <div class="card-loc">
+                  📍 ${e.location.lat.toFixed(5)}, ${e.location.lng.toFixed(5)}
+                  ${e.location.address ? `<br>${esc(e.location.address)}` : ""}
+                  <a href="https://www.google.com/maps?q=${e.location.lat},${e.location.lng}" target="_blank">Mapa</a>
+                </div>` : ""}
+              <div class="card-actions">
+                <button onclick="shareEntry('${e.id}')">↗️ Compartilhar</button>
+                <button class="danger" onclick="deleteEntry('${e.id}')">Excluir</button>
+              </div>
+            </div>
+          </div>`;
+      }
+      list.innerHTML = html;
+      for (const e of entries) {
+        const blob = await getBlob(e.id);
+        const el = document.getElementById(`media-${e.id}`);
+        if (!el || !blob) continue;
+        const url = URL.createObjectURL(blob);
+        if (e.type === "image") el.outerHTML = `<img class="card-media" src="${url}" alt="registro" />`;
+        else el.outerHTML = `<video class="card-media" src="${url}" controls playsinline></video>`;
+      }
+    }
+
+    function esc(t) {
+      const d = document.createElement("div");
+      d.textContent = t;
+      return d.innerHTML;
+    }
+
+    async function deleteEntry(id) {
+      if (!confirm("Excluir este registro?")) return;
+      await delBlob(id);
+      entries = entries.filter(e => e.id !== id);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+      renderGallery();
+      showToast("Excluído");
+    }
+
+    async function clearAll() {
+      if (!confirm("Apagar TODOS os registros?")) return;
+      for (const e of entries) await delBlob(e.id);
+      entries = [];
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+      renderGallery();
+      showToast("Tudo limpo");
+    }
+
+    async function shareEntry(id) {
+      const entry = entries.find(e => e.id === id);
+      if (!entry) return;
+      const blob = await getBlob(id);
+      if (!blob) return;
+      const file = new File([blob], `timestamp_${entry.timestamp}.${entry.type === "image" ? "jpg" : "webm"}`, { type: blob.type });
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: "TimeStamp Cam", text: entry.note || "Registro com carimbo de tempo" });
+        } catch (e) {}
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = file.name; a.click();
+        URL.revokeObjectURL(url);
+        showToast("Arquivo baixado");
+      }
+    }
+
+    function exportAll() {
+      if (!entries.length) return;
+      let txt = "TimeStamp Cam - Exportação\nGerado: " + new Date().toLocaleString("pt-BR") + "\n========================================\n\n";
+      entries.forEach((e, i) => {
+        const d = new Date(e.timestamp);
+        txt += `${i+1}. ${d.toLocaleString("pt-BR")} [${e.type}]\n`;
+        if (e.note) txt += `   Nota: ${e.note}\n`;
+        if (e.location) {
+          txt += `   GPS: ${e.location.lat}, ${e.location.lng}`;
+          if (e.location.accuracy) txt += ` (±${e.location.accuracy}m)`;
+          txt += "\n";
+          if (e.location.address) txt += `   Endereço: ${e.location.address}\n`;
+          txt += `   Mapa: https://www.google.com/maps?q=${e.location.lat},${e.location.lng}\n`;
+        }
+        txt += `   ISO: ${e.iso}\n\n`;
+      });
+      const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `timestamps_${new Date().toISOString().slice(0,10)}.txt`;
+      a.click();
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      setTimeout(() => t.classList.remove("show"), 2200);
+    }
+
+    function loadEntries() {
+      try { entries = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); }
+      catch { entries = []; }
+    }
+
+    (function addNoteBtn() {
+      const top = document.querySelector(".cam-top");
+      const btn = document.createElement("button");
+      btn.textContent = "📝";
+      btn.title = "Nota";
+      btn.onclick = () => document.getElementById("quickNote").classList.toggle("show");
+      top.insertBefore(btn, top.lastElementChild);
+    })();
+
+    openDB().then(() => {
+      loadEntries();
+      startCamera();
+      startLocation();
+    }).catch(err => {
+      console.error(err);
+      loadEntries();
+      startCamera();
+      startLocation();
+    });
+
+    if (navigator.wakeLock) {
+      navigator.wakeLock.request("screen").catch(() => {});
+    }
+  </script>
+</body>
+</html>
